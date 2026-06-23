@@ -1,918 +1,576 @@
 from flask import Flask, render_template, request, redirect, url_for, flash
 from flask_sqlalchemy import SQLAlchemy
-from extension import db  # Import db from extensions.py
-from sqlalchemy.sql import extract
-from sqlalchemy import func
-import os
 from flask_login import LoginManager, UserMixin, login_user, logout_user, login_required, current_user
+from extension import db
+from werkzeug.security import generate_password_hash, check_password_hash
+from datetime import datetime
+import os
+from werkzeug.utils import secure_filename
+import smtplib
+from email.mime.text import MIMEText
+from email.mime.multipart import MIMEMultipart
+import secrets
+from flask_migrate import Migrate
 
 
-# app = Flask(__name__)
-
-# app.secret_key = os.urandom(24)
-
-
-
-# app.config["SQLALCHEMY_DATABASE_URI"] = "sqlite:///database.db"
-# db = SQLAlchemy(app)
+from models.reviews import Review
+from models.users import User
+from models.courses import Course
+from models.purchase import Purchase
 
 app = Flask(__name__)
 app.config["SQLALCHEMY_DATABASE_URI"] = "sqlite:///database.db"
 app.config["SECRET_KEY"] = "your_secret_key"
-db.init_app(app)  # Initialize db with the app
 
-# Import models
-from models.order import Order  # Import your models here
-from models.vehicle import Vehicle
-from models.salesman import Salesman
-from models.brand import Brand
-from models.bricktype import BrickType
-from models.user import User
-from models.Item import Item
+# Initialize Flask-Migrate
+migrate = Migrate(app, db)
 
-# from routes.vehicle_routes import vehicle_bp
-# from routes.salesman_routes import salesman_bp
-# from routes.brand_routes import brand_bp
-# from routes.order_routes import order_bp
+# Email configuration
+app.config['MAIL_SERVER'] = 'smtp.gmail.com'
+app.config['MAIL_PORT'] = 587
+app.config['MAIL_USE_TLS'] = True
+app.config['MAIL_USERNAME'] = 'skillsxchange6@gmail.com'
+app.config['MAIL_PASSWORD'] = 'hdwi rurl niwr bhry'
+app.config['MAIL_DEFAULT_SENDER'] = 'skillsxchange6@gmail.com'
 
-# app.register_blueprint(order_bp,url_prefix='/order')
-# app.register_blueprint(vehicle_bp, url_prefix='/vehicles')
-# app.register_blueprint(salesman_bp, url_prefix='/salesmen')
-# app.register_blueprint(brand_bp, url_prefix='/brands')
+# Set up upload folder and allowed extensions
+app.config['UPLOAD_FOLDER'] = 'static/uploads'  # Path where images will be saved
+app.config['ALLOWED_EXTENSIONS'] = {'png', 'jpg', 'jpeg', 'gif'}  # Only allow these extensions
 
-app.config['SECRET_KEY'] = 'your_secret_key'
+
+ALLOWED_EXTENSIONS = {'png', 'jpg', 'jpeg'}
+UPLOAD_FOLDER = os.path.join(app.root_path, 'static', 'uploads')
+app.config['UPLOAD_FOLDER'] = UPLOAD_FOLDER
+
+def allowed_file(filename):
+    return (
+        '.' in filename and
+        filename.rsplit('.', 1)[1].lower() in ALLOWED_EXTENSIONS
+    )
+
+db.init_app(app)
 
 login_manager = LoginManager(app)
-login_manager.login_view = '/'
-
-
-with app.app_context():
-    db.create_all()
-
-
-@app.route('/register_page')
-def register_page():
-     return render_template('register.html')
-
-@app.route('/register', methods=['POST'])
-def register():
-    
-    username_entered = request.form.get('username') 
-    password_entered = request.form.get('password') 
-    print('trying to fetch')
-    if not username_entered or not password_entered:
-        print('not received')           #handle not fields not entered
-        return redirect(url_for('register_page'))
-    else:
-        if User.query.filter_by(username=username_entered).first(): 
-            flash('Username already exists. Please choose a different one.', 'danger') 
-            return redirect(url_for('register_page')) # Hash the password 
-        new_user = User(username=username_entered)
-        new_user.set_password(password_entered)
-        db.session.add(new_user)
-        db.session.commit()
-        return redirect(url_for('home'))
-    
-@app.route('/signin_button', methods=['POST'])
-def signin_button():
-    button_pressed=request.form['login_buttons']
-    if button_pressed=="REGISTER":
-        return redirect(url_for('register_page'))
-    else:
-        username = request.form['username']
-        password = request.form['password']
-        user = User.query.filter_by(username=username).first()
-
-        if user and user.check_password(password):
-            login_user(user)
-            print('Login successful!')
-            return redirect(url_for('dashboard'))
-        else:
-            print('Invalid email or password.')
-            return render_template('index.html')
-
-
-@app.route('/sidebar_buttons', methods=['POST'])
-@login_required
-def sidebar_buttons():
-    button_pressed = request.form['button']
-    if button_pressed == 'dashboard':
-        return redirect(url_for('dashboard'))
-    elif button_pressed == 'brand':
-        return redirect(url_for('brand'))
-    elif button_pressed == 'vehicle':
-        return redirect(url_for('vehicle'))
-    elif button_pressed == 'orders':
-        return redirect(url_for('orders'))
-    elif button_pressed == 'salesman':
-        return redirect(url_for('salesman'))
-    else:
-        logout_user()
-        return redirect(url_for('home'))
-    
+login_manager.login_view = '/'  # This will redirect to login when needed
 
 @login_manager.user_loader
 def load_user(user_id):
     return User.query.get(int(user_id))
 
-@app.route('/')
-def home():
-    return render_template('index.html')
+@app.route('/', methods=['GET', 'POST'])
+def login():
+    if request.method == 'POST':
+        email = request.form['email']
+        password = request.form['password']
+
+        user = User.query.filter_by(email=email).first()
+
+        incorrect_credentials = False
+
+        if user and check_password_hash(user.password_hash, password):
+            login_user(user)
+            flash('Logged in successfully.', 'success')
+            return redirect(url_for('course_listings'))
+        else:
+            flash('Invalid email or password.', 'error')
+            return render_template('index.html', incorrect_credentials=True)
+
+    return render_template('index.html')  # This is your login page
 
 
 
-
-@app.route('/dashboard')
+@app.route('/courselistings', methods=['GET'])
 @login_required
-def dashboard():
-   
-   recent_orders = Order.query.order_by(Order.order_date.desc()).limit(10).all()
-   net_income = db.session.query(func.sum(Order.total_amount)).scalar() or 0
-   sales = db.session.query(
-        extract('month', Order.order_date).label('month'),
-        db.func.sum(Order.total_amount).label('total_sales')
-    ).group_by(
-        extract('month', Order.order_date)
-    ).order_by('month').all()
-
+def course_listings():
+    search_query = request.args.get('search', '').strip()
     
-   import calendar
-
-   labels = [calendar.month_name[int(row[0])] for row in sales]
-
-   values = [row[1] for row in sales]  # Total sales
-   return render_template("dashboard.html",net_income=net_income,recent_orders=recent_orders, labels=labels, values=values)
-    #return render_template('dashboard.html')
-
-
-
-
-@app.route('/order_list_buttons', methods=['POST'])
-def orders_list_buttons():
-    button_value = request.form.get('button')  # Get the value of the button clicked from the form
-    if button_value == 'add_order':  # If the "add_brand" button was clicked
-        return redirect(url_for('add_order'))  # Redirect to the "add_brand" route
-    
-    filter_type = request.form.get('filters')  # Type of filter selected
-    search_text = request.form.get('search_text')  # Text input for filtering
-    
-    # Base query for filtering
-    query = db.session.query(Order)
-
-    # Apply filters
-    if filter_type == 'name':
-        query = query.filter(Order.customer_name.ilike(f'%{search_text}%'))
-    elif filter_type == 'date':
-       
-        try:
-            # Convert input text to datetime to ensure it's in the correct format
-            input_date = datetime.strptime(search_text, '%Y-%m-%d').date()
-            query = query.filter(db.func.date(Order.order_date) == input_date)
-        except ValueError:
-            # Return an error message if the date format is incorrect
-            flash("Please enter the date in YYYY-MM-DD format.")
-            return redirect(url_for('orders'))
-    elif filter_type == 'brick_type':
-        query = query.join(Item).filter(Item.brick_type_name.ilike(f'%{search_text}%'))
-    elif filter_type == 'salesman':
-        query = query.join(Salesman).filter(Salesman.cnic.ilike(f'%{search_text}%'))
-    elif filter_type == 'vehicle_id':
-        query = query.join(Vehicle).filter(Vehicle.registration_no.ilike(f'%{search_text}%'))
-    elif filter_type == 'amount':
-        try:
-            amount = float(search_text)
-            query = query.filter(Order.total_amount == amount)
-        except ValueError:
-            # Handle invalid amount format
-            return render_template('orders.html', error="Invalid amount format. Enter a number.")
+    if search_query:
+        # Search in title, description, and content
+        courses = Course.query.filter(
+            db.or_(
+                Course.title.ilike(f'%{search_query}%'),
+                Course.description.ilike(f'%{search_query}%'),
+                Course.content.ilike(f'%{search_query}%')
+            )
+        ).all()
     else:
-        return render_template('orders.html', error="Invalid filter selection.")
-
-    # Execute query
-    orders = query.all()
+        courses = Course.query.all()
     
-    return render_template('filtered_order.html',orders=orders)
-    
-    
+    return render_template('courselistings.html', courses=courses, search_query=search_query)
 
-@app.route('/orders', methods=['GET'])
+
+@app.route('/logout')
 @login_required
-def orders():
-    page = request.args.get('page', 1, type=int)  # Get the current page number, default is 1
-    per_page = 5  # Number of orders per page
-    # orders_paginated = Order.query.paginate(page=page, per_page=per_page)
+def logout():
+    logout_user()
+    flash("You have been logged out.", "info")
+    return redirect(url_for('login'))
 
-    # orders_paginated = Order.query.order_by(Order.date.desc()).paginate(page=page, per_page=per_page)
-    orders_paginated = Order.query.order_by(Order.order_date.desc()).paginate(page=page, per_page=per_page)
-
-    return render_template('orders.html', orders=orders_paginated.items, pagination=orders_paginated)
-
-
-
-@app.route('/order/<int:order_id>', methods=['GET'])
-@login_required
-def order_details(order_id):
-    order = Order.query.get_or_404(order_id)
-    return render_template('order_details.html', order=order)
-
-
-@app.route('/edit_order/<int:order_id>', methods=['GET'])
-@login_required
-def edit_order(order_id):
-    order = Order.query.get(order_id)  # Fetch the order by ID
-    if not order:
-        flash('Order not found!', 'danger')
-        return redirect(url_for('orders'))
-    
-    vehicles = Vehicle.query.all()  # Fetch all vehicles
-    salesmen = Salesman.query.all()
-    brands = Brand.query.all()
-    bricks = BrickType.query.all()
-    return render_template('edit_order.html', order=order, vehicles=vehicles, salesmen=salesmen, brands=brands, bricks=bricks)
-
-
-
-#pehlay wala edit order route 
-
-# @app.route('/edit_order/<int:order_id>', methods=['POST'])
-# def edit_order_submit(order_id):
-#     order = Order.query.get(order_id)
-#     if not order:
-#         flash('Order not found!', 'danger')
-#         return redirect(url_for('orders'))
-
-#     # Update order details
-#     order.customer_name = request.form['customer_name']
-#     order.contact = request.form['contact']
-#     order.address = request.form['address']
-#     order.vehicle_reg_number = request.form['vehicle_reg_number']
-#     order.vehicle_rent = request.form['vehicle_rent']
-#     order.labor_cost = request.form['labor_cost']
-#     order.salesman_name = request.form['salesman_name']
-
-#     # Update item details
-#     for i, item in enumerate(order.items, start=1):
-#         item.brick_type = request.form[f'brick_type_{i}']
-#         item.brand = request.form[f'brand_{i}']
-#         item.quantity = request.form[f'quantity_{i}']
-#         item.price = request.form[f'price_{i}']
-
-#     db.session.commit()
-#     flash('Order updated successfully!', 'success')
-#     return redirect(url_for('orders'))
-#---------------------------
-
-#naya wala edit order route
-@app.route('/edit_order/<int:order_id>', methods=['POST'])
-@login_required
-def edit_order_submit(order_id):
-    order = Order.query.get(order_id)
-    if not order:
-        print("hello")
-        flash('Order not found!', 'danger')
-        return redirect(url_for('orders'))
-
+@app.route('/register', methods=['GET', 'POST'])
+def register():
     if request.method == 'POST':
-        try:
-            print("in try")
-            print(request.form)
-            print("after form print")
-            # Update order details from the form
-            order.customer_name = request.form['customer_name']
-            print("in try 1")
-
-            order.customer_contact = request.form['contact']
-            print("in try 2")
-            order.customer_address = request.form['address']
-            print("in try 3")
-
-            order.vehicle_id = request.form['vehicle_id']  # Select vehicle ID, not registration number
-            print("in try 4")
-            
-            order.vehicle_rent = float(request.form['vehicle_rent'])
-            print("in try 5")
-            
-            order.labor_cost = float(request.form['labor_cost'])
-            print("in try 6")
-            
-            order.total_amount = float(request.form['total_amount'])  # Assuming the user enters this or it's calculated
-            print("in try 7")
-            
-            #order.order_date = datetime.strptime(request.form['order_date'], '%Y-%m-%d %H:%M:%S')  # Assuming date format
-            print("in try 8")
-            # Update salesman ID
-            order.salesman_id = request.form['salesman_id']
-
-
-
-            print("all updated")
-            # Update item details
-            # First, clear the existing items for this order
-            #order.items.clear()
-            print("items clear")
-            # Add new items
-            # Update existing items
-            order.items.clear()  # Remove current items
-
-            # Get item data from the form
-            brands = request.form.getlist('brand[]')
-            brick_types = request.form.getlist('brick_type[]')
-            quantities = request.form.getlist('quantity[]')
-            prices = request.form.getlist('price[]')
-
-            # Add updated items back to the order
-            for i in range(len(brands)):
-                quantity = int(quantities[i])
-                price = float(prices[i])
-                total_price = quantity * price  # Calculate total price for the item
-
-                new_item = Item(
-                    order_id=order.id,
-                    brand_id=int(brands[i]),
-                    brick_type_name=brick_types[i],
-                    quantity=quantity,
-                    price=price,
-                    total_price=total_price  # Set the total price
-                )
-                db.session.add(new_item)
-
-
-
-            db.session.commit()
-            flash('Order updated successfully!', 'success')
-            return redirect(url_for('orders'))
-
-        except Exception as e:
-            db.session.rollback()
-            flash(f"An error occurred: {e}", 'danger')
-            return render_template('edit_order.html', order=order)
-    
-    return render_template('edit_order.html', order=order)
-
-
-    # print(vehicles)  # This will output the list of vehicles to the console
- 
-
-
-
-
-#pehlay wala add order route
-
-# @app.route('/add_order', methods=['GET', 'POST'])
-# def add_order():
-#     if request.method == 'POST':
-#         try:
-#             customer_name = request.form['customer_name']
-#             customer_contact = request.form['customer_contact']
-#             customer_address = request.form['customer_address']
-#             vehicle_reg_number = request.form['vehicle_reg_number']
-#             vehicle_rent = float(request.form['vehicle_rent'])
-#             labor_cost = float(request.form['labor_cost'])
-#             salesman_name = request.form['salesman_name']
-
-#             new_order = Order(
-#                 customer_name=customer_name,
-#                 customer_contact=customer_contact,
-#                 customer_address=customer_address,
-#                 vehicle_reg_number=vehicle_reg_number,
-#                 vehicle_rent=vehicle_rent,
-#                 labor_cost=labor_cost,
-#                 salesman_name=salesman_name,
-#                 date=datetime.now()
-#             )
-
-#             db.session.add(new_order)
-#             db.session.flush()
-
-#             items_count = len(request.form.getlist('brick_type'))
-#             for i in range(items_count):
-#                 brick_type = request.form.getlist('brick_type')[i]
-#                 brand = request.form.getlist('brand')[i]
-#                 quantity = int(request.form.getlist('quantity')[i])
-#                 price = float(request.form.getlist('price')[i])
-
-#                 new_item = Item(
-#                     order_id=new_order.id,
-#                     brick_type=brick_type,
-#                     brand=brand,
-#                     quantity=quantity,
-#                     price=price
-#                 )
-
-#                 db.session.add(new_item)
-
-#             db.session.commit()
-#             flash("Order and items added successfully!", "success")
-#             return redirect(url_for('orders'))
-
-#         except Exception as e:
-#             db.session.rollback()
-#             flash(f"An error occurred: {e}", "danger")
-#             return render_template('add_order.html')
-#     vehicles = Vehicle.query.all()
-#     return render_template('add_order.html' , vehicles=vehicles)
-
-#-------------
-#naya wala add order route
-@app.route('/add_order', methods=['GET', 'POST'])
-@login_required
-def add_order():
-    if request.method == 'POST':
-        try:
-            # Collecting the form data from the request
-            customer_name = request.form['customer_name']
-            customer_contact = request.form['customer_contact']
-            customer_address = request.form['customer_address']
-            vehicle_id = request.form['vehicle_id']  # Use vehicle_id from the form
-            salesman_id = request.form['salesman_id']  # Use vehicle_id from the form
-
-            vehicle_rent = float(request.form['vehicle_rent'])
-            labor_cost = float(request.form['labor_cost'])
-            total_amount = float(request.form['total_amount'])  # Assuming total_amount is calculated
-            order_date = datetime.now()  # Use current timestamp for order date
-
-            # Retrieve the vehicle object using vehicle_id
-            vehicle = Vehicle.query.get(vehicle_id)
-            # if not vehicle:
-            #     flash("Vehicle not found!", "danger")
-            #     return redirect(url_for('add_order'))
-            salesman = Salesman.query.get(salesman_id)
-
-            
-            # Retrieve the salesman ID (by name)
-            # salesman = Salesman.query.filter_by(name=request.form['salesman_name']).first()
-            # if not salesman:
-            #     flash("Salesman not found!", "danger")
-            #     return redirect(url_for('add_order'))
-            #print(request.form)
-            # Create a new order
-            new_order = Order(
-                customer_name=customer_name,
-                customer_contact=customer_contact,
-                customer_address=customer_address,
-                vehicle_rent=vehicle_rent,
-                labor_cost=labor_cost,
-                total_amount=total_amount,
-                order_date=order_date,
-                vehicle_id=vehicle.id,  # Store the vehicle ID
-                salesman_id=salesman.id  # Store the salesman ID
-            )
-
-            db.session.add(new_order)
-            db.session.flush()  # Flush to get the new order's ID
-
-
-            print(f"Brick Types: {request.form.getlist('brick_type_1')}")
-            print(f"Brands: {request.form.getlist('brand_1')}")
-            print(f"Quantities: {request.form.getlist('quantity_1')}")
-            print(f"Prices: {request.form.getlist('price_1')}")
-
-
-            item_index = 1  # Start with the first item
-            while f'brick_type_{item_index}' in request.form:
-                # Extract the data for this item
-                print("in loop")
-                brick_type = request.form.get(f'brick_type_{item_index}')
-                print(brick_type)
-                brand = request.form.get(f'brand_{item_index}')
-                print(brand)
-                quantity = int(request.form.get(f'quantity_{item_index}', 0))
-                print(quantity)
-                price = float(request.form.get(f'price_{item_index}', 0.0))
-                print(price)
-                total_price = quantity * price
-                print("in loop 1")    
-
-                # Create a new item and add it to the session
-                new_item = Item(
-                    order_id=new_order.id,
-                    brick_type_name=brick_type,
-                    brand_id=int(brand),
-                    quantity=quantity,
-                    price=price,
-                    total_price=total_price
-                )
-                print("in loop 2")
-
-                db.session.add(new_item)
-                item_index += 1  # Move to the next item
-                print("item added")
-
-            # Commit the changes
-
-            print("out loop")
-
-            db.session.commit()
-            print("committed")
-            flash("Order and items added successfully!", "success")
-            print("redirecting")
-            return redirect(url_for('orders'))
-
-        except Exception as e:
-            db.session.rollback()
-            print("rollbackho gaya")
-
-            flash(f"An error occurred: {e}", "danger")
-            return render_template('add_order.html')
-
-    # Retrieve all vehicles for dropdown
-    vehicles = Vehicle.query.all()
-    # Retrieve all salesmen for dropdown
-    salesmen = Salesman.query.all()
-    # Retrieve all brands for dropdown
-    brands = Brand.query.all()
-
-    bricks = BrickType.query.all()
-
-    return render_template('add_order.html', vehicles=vehicles, salesmen=salesmen, brands=brands, bricks=bricks)
-
-
-
-
-# Route to handle button clicks for the vehicle list page
-@app.route('/vehicle_list_buttons', methods=['POST'])
-def vehicle_list_buttons():
-    button_value = request.form.get('button')  # Get the value of the button clicked from the form
-    if button_value == 'add_vehicle':  # If the "add_vehicle" button was clicked
-        return redirect(url_for('add_vehicle'))  # Redirect to the "add_vehicle" route
-    
-    
-    filters = request.form.getlist('filters')  # Get selected filters as list
-    search_text = request.form.get('search_text', '')  # Get search text
-
-    # Start with the base query
-    query = Vehicle.query
-
-    # Apply filters based on selected checkboxes
-    if 'reg_no' in filters:
-        query = query.filter(Vehicle.registration_no.ilike(f'%{search_text}%'))
-    if 'type' in filters:
-        query = query.filter(Vehicle.vehicle_type.ilike(f'%{search_text}%'))
-    if 'capacity' in filters:
-        query = query.filter(Vehicle.capacity.ilike(f'%{search_text}%'))
-    if 'owned' in filters:
-        query=query.filter(Vehicle.ownership_status.ilike(f'%own'))
-    if 'private' in filters:
-        query=query.filter(Vehicle.ownership_status.ilike(f'%private'))
-    # Execute the query
-    vehicle = query.all()
-
-
-    return render_template('filtered_vehicle.html',vehicles=vehicle)
-
-# Route to display the vehicle list page with pagination
-@app.route('/vehicle', methods=['GET'])
-@login_required
-def vehicle():
-    page = request.args.get('page', 1, type=int)  # Get the current page number from the URL query parameter
-    per_page = 5  # Number of vehicles to display per page
-    vehicles_paginated = Vehicle.query.paginate(page=page, per_page=per_page)  # Query the vehicles with pagination
-
-    # Render the vehicle list template and pass the paginated vehicles and pagination data
-    return render_template('vehicle.html', vehicles=vehicles_paginated.items, pagination=vehicles_paginated)
-
-# Route to display the details of a specific vehicle
-@app.route('/vehicle/<int:vehicle_id>', methods=['GET'])
-@login_required
-def vehicle_details(vehicle_id):
-    vehicle = Vehicle.query.get_or_404(vehicle_id)  # Fetch the vehicle by ID or return 404 if not found
-    
-    # Render the vehicle details template and pass the fetched vehicle data
-    return render_template('vehicle_details.html', vehicle=vehicle)
-
-# Route to handle adding a new vehicle (GET for form, POST for submission)
-@app.route('/add_vehicle', methods=['GET', 'POST'])
-@login_required
-def add_vehicle():
-    if request.method == 'POST':  # If the form is submitted (POST request)
-        try:
-            # Get form data for the new vehicle
-            registration_no = request.form['vehicle_reg_number']
-            vehicle_type = request.form['vehicle_type']
-            capacity = int(request.form['vehicle_capacity'])  # Convert capacity to integer
-            ownership_status = request.form['ownership_status']
-
-            # Create a new Vehicle instance with the provided data
-            new_vehicle = Vehicle(
-                registration_no=registration_no,
-                vehicle_type=vehicle_type,
-                capacity=capacity,
-                ownership_status=ownership_status
-            )
-
-            # Add the new vehicle to the database and commit the transaction
-            db.session.add(new_vehicle)
-            db.session.commit()
-
-            flash("Vehicle added successfully!", "success")  # Flash a success message
-            return redirect(url_for('vehicle'))  # Redirect to the vehicle list page
-
-        except Exception as e:  # If there's an error while adding the vehicle
-            db.session.rollback()  # Rollback the database transaction
-            flash(f"Error adding vehicle: {e}", "danger")  # Flash an error message
-            return render_template('add_vehicle.html')  # Return the add vehicle form with error message
-
-    return render_template('add_vehicle.html')  # Render the form to add a vehicle (GET request)
-
-# Route to handle editing a specific vehicle (GET for form, POST for submission)
-@app.route('/edit_vehicle/<int:vehicle_id>', methods=['GET', 'POST'])
-@login_required
-def edit_vehicle(vehicle_id):
-    vehicle = Vehicle.query.get_or_404(vehicle_id)  # Fetch the vehicle by ID or return 404 if not found
-
-    if request.method == 'POST':  # If the form is submitted (POST request)
-        try:
-            # Update the vehicle details with the form data
-            vehicle.registration_no = request.form['vehicle_reg_number']
-            vehicle.vehicle_type = request.form['vehicle_type']
-            vehicle.capacity = int(request.form['vehicle_capacity'])  # Convert capacity to integer
-            vehicle.ownership_status = request.form['ownership_status']
-
-            # Commit the changes to the database
-            db.session.commit()
-
-            flash("Vehicle updated successfully!", "success")  # Flash a success message
-            return redirect(url_for('vehicle_details', vehicle_id=vehicle.id))  # Redirect to the vehicle details page
-
-        except Exception as e:  # If there's an error while updating the vehicle
-            db.session.rollback()  # Rollback the database transaction
-            flash(f"Error updating vehicle: {e}", "danger")  # Flash an error message
-
-    # Render the form to edit the vehicle with the existing data for a GET request
-    return render_template('edit_vehicle.html', vehicle=vehicle)
-
-
-
-# Route to handle button clicks for the salesman list page
-@app.route('/salesman_list_buttons', methods=['POST'])
-def salesman_list_buttons():
-    button_value = request.form.get('button')  # Get the value of the button clicked from the form
-    if button_value == 'add_salesman':  # If the "add_salesman" button was clicked
-        return redirect(url_for('add_salesman'))  # Redirect to the "add_salesman" route
-    
-    filters = request.form.getlist('filters')  # Get selected filters as list
-    search_text = request.form.get('search_text', '')  # Get search text
-
-    # Start with the base query
-    query = Salesman.query
-
-    # Apply filters based on selected checkboxes
-    if 'name' in filters:
-        query = query.filter(Salesman.name.ilike(f'%{search_text}%'))
-    if 'cnic' in filters:
-        query = query.filter(Salesman.cnic.ilike(f'%{search_text}%'))
-    if 'contact' in filters:
-        query = query.filter(Salesman.contact_no.ilike(f'%{search_text}%'))
-
-    # Execute the query
-    salesmen = query.all()
-
-
-    return render_template('filtered_salesman.html',salesmen=salesmen)
-
-# Route to display the salesman list page with pagination
-@app.route('/salesman', methods=['GET'])
-@login_required
-def salesman():
-    page = request.args.get('page', 1, type=int)  # Get the current page number from the URL query parameter
-    per_page = 5  # Number of salesmen to display per page
-    salesmen_paginated = Salesman.query.paginate(page=page, per_page=per_page)  # Query the salesmen with pagination
-
-    # Render the salesman list template and pass the paginated salesmen and pagination data
-    return render_template('salesman.html', salesmen=salesmen_paginated.items, pagination=salesmen_paginated)
-
-# Route to display the details of a specific salesman
-@app.route('/salesman/<int:salesman_id>', methods=['GET'])
-@login_required
-def salesman_details(salesman_id):
-    salesman = Salesman.query.get_or_404(salesman_id)  # Fetch the salesman by ID or return 404 if not found
-    
-    # Render the salesman details template and pass the fetched salesman data
-    return render_template('salesman_details.html', salesman=salesman)
-
-# Route to handle adding a new salesman (GET for form, POST for submission)
-@app.route('/add_salesman', methods=['GET', 'POST'])
-@login_required
-def add_salesman():
-    if request.method == 'POST':  # If the form is submitted (POST request)
-        try:
-            # Get form data for the new salesman
-            name = request.form['salesman_name']
-            contact = request.form['salesman_contact']
-            cnic = request.form['salesman_cnic']
-
-            # Create a new Salesman instance with the provided data
-            new_salesman = Salesman(
-                name=name,
-                contact_no=contact,
-                cnic=cnic
-            )
-
-            # Add the new salesman to the database and commit the transaction
-            db.session.add(new_salesman)
-            db.session.commit()
-
-            flash("Salesman added successfully!", "success")  # Flash a success message
-            return redirect(url_for('salesman'))  # Redirect to the salesman list page
-
-        except Exception as e:  # If there's an error while adding the salesman
-            db.session.rollback()  # Rollback the database transaction
-            flash(f"Error adding salesman: {e}", "danger")  # Flash an error message
-            return render_template('add_salesman.html')  # Return the add salesman form with error message
-
-    return render_template('add_salesman.html')  # Render the form to add a salesman (GET request)
-
-# Route to handle editing a specific salesman (GET for form, POST for submission)
-@app.route('/edit_salesman/<int:salesman_id>', methods=['GET', 'POST'])
-@login_required
-def edit_salesman(salesman_id):
-    salesman = Salesman.query.get_or_404(salesman_id)  # Fetch the salesman by ID or return 404 if not found
-
-    if request.method == 'POST':  # If the form is submitted (POST request)
-        try:
-            # Update the salesman details with the form data
-            salesman.name = request.form['salesman_name']
-            salesman.contact_no = request.form['salesman_contact']
-            salesman.cnic = request.form['salesman_cnic']
-
-            # Commit the changes to the database
-            db.session.commit()
-
-            flash("Salesman updated successfully!", "success")  # Flash a success message
-            return redirect(url_for('salesman_details', salesman_id=salesman.id))  # Redirect to the salesman details page
-
-        except Exception as e:  # If there's an error while updating the salesman
-            db.session.rollback()  # Rollback the database transaction
-            flash(f"Error updating salesman: {e}", "danger")  # Flash an error message
-
-    # Render the form to edit the salesman with the existing data for a GET request
-    return render_template('edit_salesman.html', salesman=salesman)
-
-
-# Route to handle button clicks for the brand list page
-@app.route('/brand_list_buttons', methods=['POST'])
-def brand_list_buttons():
-    button_value = request.form.get('button')  # Get the value of the button clicked from the form
-    if button_value == 'add_brand':  # If the "add_brand" button was clicked
-        return redirect(url_for('add_brand'))  # Redirect to the "add_brand" route
-    
-
-    
-    filters = request.form.getlist('filters')  # Get selected filters as list
-    search_text = request.form.get('search_text', '')  # Get search text
-
-    # Start with the base query
-    query = Brand.query
-
-    # Apply filters based on selected checkboxes
-    if 'name' in filters:
-        query = query.filter(Brand.name.ilike(f'%{search_text}%'))
-    if 'location' in filters:
-        query = query.filter(Brand.location.ilike(f'%{search_text}%'))
-    if 'contact' in filters:
-        query = query.filter(Brand.contact_no.ilike(f'%{search_text}%'))
-    if 'p_contact' in filters:
-        query=query.filter(Brand.principal_contact.ilike(f'%own'))
-    
-    brand = query.all()
-
-    if 'brick_type' in filters:
-        brand = Brand.query.join(BrickType).filter(
-        BrickType.type_name.ilike(f'%{search_text}%')
-    ).all()
-    #     query=query.filter(Vehicle.ownership_status.ilike(f'%private'))
-    # Execute the query
-    
-
-
-    return render_template('filtered_brand.html',brands=brand)
-    
-# Route to display the brand list page with pagination
-@app.route('/brand', methods=['GET'])
-@login_required
-def brand():
-    page = request.args.get('page', 1, type=int)  # Get the current page number from the URL query parameter
-    per_page = 5  # Number of brands to display per page
-    brands_paginated = Brand.query.paginate(page=page, per_page=per_page)  # Query the brands with pagination
-
-    # Render the brand list template and pass the paginated brands and pagination data
-    return render_template('brand.html', brands=brands_paginated.items, pagination=brands_paginated)
-
-# Route to display the details of a specific brand
-@app.route('/brand/<int:brand_id>', methods=['GET'])
-@login_required
-def brand_details(brand_id):
-    brand = Brand.query.get_or_404(brand_id)  # Fetch the brand by ID or return 404 if not found
-    
-    # Render the brand details template and pass the fetched brand data
-    return render_template('brand_details.html', brand=brand)
-
-
-
-# Route to handle adding a new brand (GET for form, POST for submission)
-@app.route('/add_brand', methods=['GET', 'POST'])
-@login_required
-def add_brand():
-    if request.method == 'POST':  # If the form is submitted (POST request)
-        try:
-
-            print(request.form)  # Logs all submitted form data
-            print(request.form.getlist('brick_types'))  # Logs brick types
-
-            # Get form data for the new brand
-            brand_name = request.form['brand_name']
-            location = request.form['location']
-            principal_contact = request.form['principal_contact']
-            contact_no = request.form['contact_no']
-            brick_types = request.form.getlist('brick_types[]')
-
-            print(request.form.getlist('brick_types[]'))
-
-
-            # Create a new Brand instance with the provided data
-            new_brand = Brand(
-                name=brand_name,
-                location=location,
-                principal_contact=principal_contact,
-                contact_no=contact_no
-            )
-
-            # Add the brand to the database and commit the transaction
-            db.session.add(new_brand)
-            db.session.commit()
-
-            print(f"New Brand ID: {new_brand.id}")
-            print(f"Brick Types Received: {brick_types}")
-
-            
-
-            # Now add the brick types (if any)
-            for brick_type in brick_types:
-                new_brick_type = BrickType(
-                    type_name=brick_type.strip(),
-                    brand_id=new_brand.id  # Associate this brick type with the brand
-                )
-                db.session.add(new_brick_type)
-
-            db.session.commit()
-
-            flash("Brand and brick types added successfully!", "success")  # Flash a success message
-            return redirect(url_for('brand'))  # Redirect to the brand list page
-
-        except Exception as e:  # If there's an error while adding the brand
-            db.session.rollback()  # Rollback the database transaction
-            flash(f"Error adding brand: {e}", "danger")  # Flash an error message
-            return render_template('add_brand.html')  # Return the add brand form with error message
-
-    return render_template('add_brand.html')  # Render the form to add a brand (GET request)
-
-
-@app.route('/edit_brand/<int:brand_id>', methods=['GET', 'POST'])
-@login_required
-def edit_brand(brand_id):
-    # Fetch the brand details by ID
-    brand = Brand.query.get(brand_id)
-    if not brand:
-        return "Brand not found", 404
-
-    if request.method == 'POST':
-        # Update brand details
-        brand.brand_name = request.form['brand_name']
-        brand.location = request.form['location']
-        brand.principal_contact = request.form['principal_contact']
-        brand.contact_no = request.form['contact_no']
-
-        # Get the new list of brick types from the form
-        new_brick_types = set(request.form.getlist('brick_types[]'))  # Ensure uniqueness
-
-        # Fetch current brick types from the database
-        existing_brick_types = set(brick.type_name for brick in brand.brick_types)
-
-        # Determine which brick types to add and remove
-        to_add = new_brick_types - existing_brick_types
-        to_remove = existing_brick_types - new_brick_types
-
-        # Remove old brick types
-        for brick_type in to_remove:
-            brick_to_remove = BrickType.query.filter_by(brand_id=brand.id, type_name=brick_type).first()
-            if brick_to_remove:
-                db.session.delete(brick_to_remove)
-
-        # Add new brick types
-        for brick_type in to_add:
-            new_brick = BrickType(brand_id=brand.id, type_name=brick_type)
-            db.session.add(new_brick)
-
-        # Save changes to the database
+        name = request.form['name']
+        username = request.form['username']
+        email = request.form['email']
+        password = request.form['password']
+        confirm_password = request.form['confirm_password']
+        file = request.files['profile_pic']
+
+        # Check password match
+        if password != confirm_password:
+            flash('Passwords do not match', 'danger')
+            return redirect(request.url)
+
+        # Check for existing user
+        existing_user = User.query.filter((User.email == email) | (User.username == username)).first()
+        if existing_user:
+            flash('Email or username already exists', 'danger')
+            return redirect(request.url)
+
+        # Save profile picture
+        filename = None
+        if file and file.filename:
+            filename = secure_filename(file.filename)
+            file.save(os.path.join(app.config['UPLOAD_FOLDER'], filename))
+
+        # Save user to DB
+        hashed_pw = generate_password_hash(password)
+        user = User(name=name, username=username, email=email,
+                    password_hash=hashed_pw, profile_picture=filename)
+        db.session.add(user)
         db.session.commit()
 
-        return redirect(url_for('brand_details', brand_id=brand.id))  # Redirect to the brand details page
+        flash('Account created successfully!', 'success')
+        return redirect(url_for('login'))
 
-    # Render the edit form with pre-filled values
-    return render_template('edit_brand.html', brand=brand)
+    return render_template('register.html')
 
+
+
+@app.route('/publish', methods=['GET', 'POST'])
+@login_required
+def publish_course():
+    if request.method == 'POST':
+        # Gather form inputs (no `thumbnail = request.form[...]` any more)
+        print("== PUBLISH POST RECEIVED ==", request.form, request.files)
+        title        = request.form['title']
+        description  = request.form['description']
+        content      = request.form['content']
+        price        = int(request.form['price'])
+        num_lectures = int(request.form['num_lectures'])
+        availability = request.form['availability']
+        meeting_platform = request.form.get('meeting_platform', 'zoom')
+        meeting_link     = request.form.get('meeting_link', '')
+
+        # Handle thumbnail file upload
+        file = request.files.get('thumbnail_file')   # <-- matches your <input name="thumbnail_file">
+        if not file or file.filename == '':
+            flash('Thumbnail image is required.', 'danger')
+            return redirect(request.url)
+        if not allowed_file(file.filename):
+            flash('Unsupported file type. Use JPG or PNG.', 'danger')
+            return redirect(request.url)
+
+        filename = secure_filename(file.filename)
+        os.makedirs(app.config['UPLOAD_FOLDER'], exist_ok=True)
+        file.save(os.path.join(app.config['UPLOAD_FOLDER'], filename))
+
+        # Create Course instance
+        course = Course(
+            title=title,
+            description=description,
+            content=content,
+            thumbnail=filename,      # store the filename
+            price=price,
+            num_lectures=num_lectures,
+            availability=availability,
+            meeting_platform=meeting_platform,
+            meeting_link=meeting_link,
+            author_id=current_user.id
+        )
+
+        db.session.add(course)
+        db.session.commit()
+        flash('Course published successfully!', 'success')
+        return redirect(url_for('course_listings'))
+
+    return render_template('publish.html')
+
+
+
+# @app.route('/profile')
+# @login_required
+# def profile():
+#     return render_template('profile.html', user=current_user)
+
+def send_reset_email(user_email, reset_token):
+    try:
+        print(f"Attempting to send email to {user_email}")
+        
+        msg = MIMEMultipart('alternative')
+        msg['From'] = app.config['MAIL_USERNAME']
+        msg['To'] = user_email
+        msg['Subject'] = "Password Reset Request - SkillsExchange"
+        
+        reset_url = url_for('reset_password', token=reset_token, _external=True)
+        
+        # Plain text version
+        text = f"""
+        Hello,
+        
+        You have requested to reset your password. Please click the link below to reset your password:
+        
+        {reset_url}
+        
+        If you did not request this password reset, please ignore this email.
+        
+        Best regards,
+        SkillsExchange Team
+        """
+        
+        # HTML version
+        html = f"""
+        <html>
+            <body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333;">
+                <div style="max-width: 600px; margin: 0 auto; padding: 20px;">
+                    <h2 style="color: #2c3e50;">Password Reset Request</h2>
+                    <p>Hello,</p>
+                    <p>You have requested to reset your password. Please click the button below to reset your password:</p>
+                    <div style="text-align: center; margin: 30px 0;">
+                        <a href="{reset_url}" style="background-color: #3498db; color: white; padding: 12px 24px; text-decoration: none; border-radius: 5px; display: inline-block;">Reset Password</a>
+                    </div>
+                    <p>Or copy and paste this link in your browser:</p>
+                    <p style="word-break: break-all;">{reset_url}</p>
+                    <p>If you did not request this password reset, please ignore this email.</p>
+                    <hr style="border: 1px solid #eee; margin: 20px 0;">
+                    <p style="color: #7f8c8d; font-size: 0.9em;">Best regards,<br>SkillsExchange Team</p>
+                </div>
+            </body>
+        </html>
+        """
+        
+        # Attach both versions
+        msg.attach(MIMEText(text, 'plain'))
+        msg.attach(MIMEText(html, 'html'))
+        
+        # Create SMTP connection with debug output
+        server = smtplib.SMTP(app.config['MAIL_SERVER'], app.config['MAIL_PORT'])
+        server.set_debuglevel(1)  # Enable debug output
+        server.starttls()
+        server.login(app.config['MAIL_USERNAME'], app.config['MAIL_PASSWORD'])
+        server.send_message(msg)
+        server.quit()
+        
+        print(f"Password reset email sent successfully to {user_email}")
+        return True
+        
+    except smtplib.SMTPAuthenticationError as e:
+        print(f"SMTP Authentication Error: {str(e)}")
+        print("Please check your email and app password")
+        return False
+    except smtplib.SMTPException as e:
+        print(f"SMTP Error: {str(e)}")
+        return False
+    except Exception as e:
+        print(f"Unexpected error sending email to {user_email}: {str(e)}")
+        return False
+
+@app.route('/forgot-password', methods=['GET', 'POST'])
+def forgot_password():
+    if request.method == 'POST':
+        email = request.form.get('email')
+        user = User.query.filter_by(email=email).first()
+        
+        if user:
+            # Generate a secure token
+            token = secrets.token_urlsafe(32)
+            user.reset_token = token
+            db.session.commit()
+            
+            # Send reset email
+            if send_reset_email(email, token):
+                flash('Password reset instructions have been sent to your email.', 'success')
+            else:
+                flash('Error sending reset email. Please try again later.', 'danger')
+                # Clear the token if email sending failed
+                user.reset_token = None
+                db.session.commit()
+        else:
+            # Don't reveal if email exists or not for security
+            flash('If your email is registered, you will receive password reset instructions.', 'info')
+            
+        return redirect(url_for('forgot_password'))
+        
+    return render_template('forgot_password.html')
+
+@app.route('/reset-password/<token>', methods=['GET', 'POST'])
+def reset_password(token):
+    user = User.query.filter_by(reset_token=token).first()
+    
+    if not user:
+        flash('Invalid or expired reset token.', 'danger')
+        return redirect(url_for('forgot_password'))
+    
+    if request.method == 'POST':
+        password = request.form.get('password')
+        confirm_password = request.form.get('confirm_password')
+        
+        if password != confirm_password:
+            flash('Passwords do not match.', 'danger')
+            return redirect(url_for('reset_password', token=token))
+        
+        # Update password
+        user.password_hash = generate_password_hash(password)
+        user.reset_token = None  # Clear the reset token
+        db.session.commit()
+        
+        flash('Your password has been reset successfully. Please login with your new password.', 'success')
+        return redirect(url_for('login'))
+    
+    return render_template('reset_password.html')
+# tayhami chnges
+@app.route('/update_picture', methods=['POST'])
+@login_required
+def update_picture():
+    if 'profile_picture' in request.files:
+        file = request.files['profile_picture']
+        if file and file.filename:
+            # Sanitize and save the file
+            filename = secure_filename(file.filename)
+            file_path = os.path.join(app.static_folder, 'uploads', filename)
+            file.save(file_path)
+
+            # Update DB with the new filename
+            current_user.profile_picture = filename
+            db.session.commit()
+            flash('Profile picture updated!', 'success')
+        else:
+            flash('No file selected.', 'danger')
+
+    return redirect(url_for('profile'))  # Redirect back to the profile page
+
+@app.route('/profile', methods=['GET', 'POST'])
+@login_required
+def profile():
+    if request.method == 'POST':
+        # ======= Text fields ========
+        name = request.form.get('name')
+        email = request.form.get('email')
+        username = request.form.get('username')
+
+        current_user.name = name
+
+        # Email uniqueness check
+        if email != current_user.email:
+            if User.query.filter_by(email=email).first():
+                flash("Email already in use.", "danger")
+                return redirect(url_for('profile'))
+            current_user.email = email
+
+        # Username uniqueness check
+        if username != current_user.username:
+            if User.query.filter_by(username=username).first():
+                flash("Username already in use.", "danger")
+                return redirect(url_for('profile'))
+            current_user.username = username
+
+        # ======= Password update ========
+        current_pw = request.form.get('current_password')
+        new_pw = request.form.get('new_password')
+        confirm_pw = request.form.get('confirm_password')
+
+        if current_pw or new_pw or confirm_pw:
+            if not check_password_hash(current_user.password_hash, current_pw):
+                flash("Current password is incorrect.", "danger")
+                return redirect(url_for('profile'))
+            if new_pw != confirm_pw:
+                flash("New passwords do not match.", "danger")
+                return redirect(url_for('profile'))
+            if new_pw:
+                current_user.password_hash = generate_password_hash(new_pw)
+                flash("Password updated.", "success")
+
+     
+
+        # Commit all changes
+        db.session.commit()
+        flash("Profile updated successfully.", "success")
+        return redirect(url_for('profile'))
+
+    return render_template('profile.html')
+
+
+
+@app.route('/course/<int:course_id>')
+def course_detail(course_id):
+    course = Course.query.get_or_404(course_id)
+    return render_template('course_detail.html', course=course)
+
+@app.route('/my_courses')
+@login_required
+def my_courses():
+    purchases = Purchase.query.filter_by(buyer_id=current_user.id).all()
+    courses = [p.course for p in purchases]
+    return render_template('my_courses.html', courses=courses)
+
+@app.route('/register_course/<int:course_id>')
+@login_required
+def register_course(course_id):
+    course = Course.query.get_or_404(course_id)
+    buyer = current_user
+
+    # Don't let author buy their own course
+    if buyer.id == course.author_id:
+        flash("You can't register your own course.", "warning")
+        return redirect(url_for('course_detail', course_id=course_id))
+
+    # Check if already purchased
+    existing = Purchase.query.filter_by(buyer_id=buyer.id, course_id=course.id).first()
+    if existing:
+        flash("You've already registered for this course.", "info")
+        return redirect(url_for('course_detail', course_id=course_id))
+
+    # Check if buyer has enough points
+    if buyer.points < course.price:
+        flash("Insufficient points to register for this course.", "danger")
+        return redirect(url_for('course_detail', course_id=course_id))
+
+    # Deduct points from buyer
+    buyer.points -= course.price
+
+    # Add points to author
+    author = User.query.get(course.author_id)
+    author.points += course.price
+
+    # Generate Google Meet link (placeholder)
+    # meet_id = random.randint(100000000, 999999999)
+    # meet_link = f"https://meet.google.com/{str(meet_id)[:3]}-{str(meet_id)[3:6]}-{str(meet_id)[6:]}"
+    # course.meeting_link = meet_link
+
+    # Register purchase
+    purchase = Purchase(buyer_id=buyer.id, course_id=course.id)
+    db.session.add(purchase)
+
+    db.session.commit()
+
+    flash("You have successfully registered for the course!", "success")
+    return redirect(url_for('course_detail', course_id=course.id))
+
+# @app.route('/submit_review/<int:course_id>', methods=['POST'])
+# def submit_review(course_id):
+#     course = Course.query.get_or_404(course_id)
+
+#     # You'd check here if the user is logged in and has purchased the course
+#     if 'user_id' not in session:
+#         flash("You must be logged in to leave a review.", "warning")
+#         return redirect(url_for('login'))
+
+#     user_id = session['user_id']
+#     rating = int(request.form['rating'])
+#     text = request.form.get('text', '')
+
+#     review = Review(
+#         course_id=course_id,
+#         user_id=user_id,
+#         rating=rating,
+#         text=text,
+#         purchase_id=None  # set this appropriately if needed
+#     )
+#     db.session.add(review)
+#     db.session.commit()
+
+#     flash("Thank you for your review!", "success")
+#     return redirect(url_for('course_detail', course_id=course_id))
+
+@app.route('/submit_review', methods=['POST'])
+@login_required
+def submit_review():
+    course_id = request.form.get('course_id')
+    rating = int(request.form.get('rating'))
+    text = request.form.get('review')
+
+    # Ensure user has purchased the course
+    # purchase = Purchase.query.filter_by(user_id=current_user.id, course_id=course_id).first()
+    # if not purchase:
+    #     flash('You must be enrolled in this course to leave a review.', 'danger')
+    #     return redirect(url_for('my_courses'))
+    purchase = Purchase.query.filter_by(buyer_id=current_user.id, course_id=course_id).first()
+    # Check if user already submitted a review for this course
+    existing_review = Review.query.filter_by(user_id=current_user.id, course_id=course_id).first()
+    if existing_review:
+        flash('You have already submitted a review for this course.', 'warning')
+        return redirect(url_for('my_courses'))
+
+    # Create and save review
+    review = Review(
+        purchase_id=purchase.id,
+        user_id=current_user.id,
+        course_id=course_id,
+        rating=rating,
+        text=text
+    )
+    db.session.add(review)
+    db.session.commit()
+
+    flash('Your review has been submitted successfully.', 'success')
+    return redirect(url_for('my_courses'))
+
+
+
+@app.route('/delete_course/<int:course_id>', methods=['POST'])
+@login_required
+def delete_course(course_id):
+    course = Course.query.get_or_404(course_id)
+    
+    if course.author != current_user:
+        flash('You do not have permission to delete this course.', 'danger')
+        return redirect(url_for('profile'))
+
+    db.session.delete(course)
+    db.session.commit()
+    flash('Course deleted successfully.', 'success')
+    return redirect(url_for('profile'))
+
+@app.route('/edit_course/<int:course_id>', methods=['GET', 'POST'])
+@login_required
+def edit_course(course_id):
+    course = Course.query.get_or_404(course_id)
+    
+    if course.author != current_user:
+        flash('You do not have permission to edit this course.', 'danger')
+        return redirect(url_for('profile'))
+
+    if request.method == 'POST':
+        course.title = request.form['title']
+        course.description = request.form['description']
+        course.content = request.form['content']
+        course.price = int(request.form['price'])
+        course.num_lectures = int(request.form['num_lectures'])
+        course.availability = request.form['availability']
+        course.meeting_platform = request.form.get('meeting_platform', 'zoom')
+        course.meeting_link = request.form.get('meeting_link', '')
+
+        # Handle thumbnail file upload if a new one is provided
+        file = request.files.get('thumbnail_file')
+        if file and file.filename != '':
+            if not allowed_file(file.filename):
+                flash('Unsupported file type. Use JPG or PNG.', 'danger')
+                return redirect(request.url)
+            
+            filename = secure_filename(file.filename)
+            file.save(os.path.join(app.config['UPLOAD_FOLDER'], filename))
+            course.thumbnail = filename
+
+        db.session.commit()
+        flash('Course updated successfully!', 'success')
+        return redirect(url_for('profile'))
+
+    return render_template('edit_course.html', course=course)
 
 if __name__ == '__main__':
     with app.app_context():
         db.create_all()
     app.run(debug=True)
+
+
+

@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>{{ course.title }}</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
+  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+
+  <style>
+    .sticky-card {
+      position: sticky;
+      top: 30px;
+      height: fit-content;
+    }
+    .review-stars .fa-star {
+      color: gold;
+    }
+    .review-form .fa-star {
+      cursor: pointer;
+    }
+    .review-form .fa-star.checked {
+      color: gold;
+    }
+  </style>
+</head>
+<body>
+<nav class="navbar navbar-expand-lg navbar-light bg-light">
+    <div class="container">
+        <a class="navbar-brand" href="/courselistings">
+        <img src="/static/images/logo.png" alt="skillXchange Logo" style="max-height:40px;">
+        </a>
+        <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navMenu">
+        <span class="navbar-toggler-icon"></span>
+        </button>
+        <div class="collapse navbar-collapse justify-content-end" id="navMenu">
+        <ul class="navbar-nav align-items-center">
+            <li class="nav-item mx-2">
+            <a class="nav-link" href="#"><i class="fa fa-bell"></i></a>
+            </li>
+            <li class="nav-item mx-2">
+            <a class="nav-link" href="/my_courses">My Courses</a>
+            </li>
+            <li class="nav-item mx-2">
+            <small class="text-muted">{{ current_user.points }}pts</small>
+            </li>
+            <li class="nav-item mx-2 dropdown">
+            <a href="#" class="nav-link d-flex align-items-center" id="userDropdown" data-bs-toggle="dropdown" aria-expanded="false">
+                {% if current_user.profile_picture %}
+                <img src="{{ url_for('static', filename='uploads/' + current_user.profile_picture) }}" class="rounded-circle" alt="User" style="width:40px; height:40px; object-fit:cover;">
+                {% else %}
+                <img src="/static/images/amp.jpg" class="rounded-circle" alt="User" style="width:40px; height:40px; object-fit:cover;">
+                {% endif %}
+            </a>
+            <ul class="dropdown-menu dropdown-menu-end" aria-labelledby="userDropdown">
+                <li><a class="dropdown-item" href="/profile">Profile</a></li>
+                <li><a class="dropdown-item" href="#" id="darkModeToggle">Turn on Dark Mode</a></li>
+                <li><hr class="dropdown-divider"></li>
+                <li><a class="dropdown-item" href="{{ url_for('logout') }}">Logout</a></li>
+            </ul>
+            </li>
+            
+        </ul>
+        </div>
+    </div>
+    </nav>
+<div class="container mt-5">
+  <div class="row">
+    <!-- Left Column -->
+    <div class="col-lg-8">
+      <img src="{{ url_for('static', filename='uploads/' + course.thumbnail) }}" alt="{{ course.title }}" class="img-fluid rounded mb-3">
+      <h2>{{ course.title }}</h2>
+      <h3 class="text-muted fs-5"> Price: {{ course.price }}</h3>
+
+      <!-- {% if course.average_rating %}
+        <div class="mb-2 text-warning">
+          {% set avg = course.average_rating %}
+          {% for i in range(1, 6) %}
+            <i class="fa{{ 's' if i <= avg else 'r' }} fa-star"></i>
+          {% endfor %}
+          <small class="text-muted">({{ avg | round(1) }} average rating from {{ course.reviews|length }} reviews)</small>
+        </div>
+      {% else %}
+        <p class="text-muted">Not enough reviews yet to show an average rating.</p>
+      {% endif %} -->
+
+      <div class="mt-4">
+        <!-- <h4>Description</h4>
+        <p>{{ course.description }}</p>
+
+        <h4>Content</h4>
+        <p>{{ course.content }}</p> -->
+
+        <!-- <p><strong>Lectures:</strong> {{ course.num_lectures }}</p>
+        <p><strong>Availability:</strong> {{ course.availability }}</p>
+        <p><strong>Platform:</strong> {{ course.meeting_platform.title() }}</p>
+        {% if course.meeting_link %}
+          <p><a href="{{ course.meeting_link }}" class="btn btn-outline-primary btn-sm" target="_blank">Join Live Session</a></p>
+        {% endif %} -->
+      </div>
+
+      <hr>
+
+      <h4 class="mt-5">Student Reviews ({{ course.reviews|length }})</h4>
+      {% if course.reviews %}
+        {% for review in course.reviews %}
+          <div class="border rounded p-3 mb-3">
+            <div class="d-flex align-items-center mb-1">
+              <i class="fas fa-user-circle fa-2x me-2 text-secondary"></i>
+              <strong>{{ review.reviewer.username }}</strong>
+              <span class="ms-2 text-warning">
+                {% for i in range(1, 6) %}
+                  <i class="fa{{ 's' if i <= review.rating else 'r' }} fa-star"></i>
+                {% endfor %}
+              </span>
+            </div>
+            <small class="text-muted">{{ review.created_at.strftime('%b %d, %Y') }}</small>
+            <p class="mb-0 mt-2">{{ review.text or 'No comment provided.' }}</p>
+          </div>
+        {% endfor %}
+      {% else %}
+        <p>No reviews yet for this course.</p>
+      {% endif %}
+
+      <hr>
+
+    </div>
+
+    <!-- Right Column -->
+    <!-- <div class="col-lg-4 mt-4 mt-lg-0">
+      <div class="card shadow sticky-top" style="top: 80px;">
+        <div class="card-body">
+          <h5>Enroll Now</h5>
+          <p><strong>Price:</strong> Rs. {{ course.price }}</p>
+          <a href="#" class="btn btn-success w-100">Buy Course</a>
+        </div>
+      </div>
+    </div> -->
+    <div class="col-lg-4">
+        <div class="card shadow-lg sticky-card">
+          <div class="card-body">
+            <ul class="nav nav-tabs" id="courseTabs" role="tablist">
+              <li class="nav-item" role="presentation">
+                <button class="nav-link active" id="desc-tab" data-bs-toggle="tab" data-bs-target="#description" type="button" role="tab" aria-controls="description" aria-selected="true">
+                  Description
+                </button>
+              </li>
+              <li class="nav-item" role="presentation">
+                <button class="nav-link" id="content-tab" data-bs-toggle="tab" data-bs-target="#content" type="button" role="tab" aria-controls="content" aria-selected="false">
+                  Content
+                </button>
+              </li>
+            </ul>
+      
+            <div class="tab-content mt-3" id="courseTabContent">
+              <div class="tab-pane fade show active" id="description" role="tabpanel" aria-labelledby="desc-tab">
+                {% if course.description %}
+                  <p>{{ course.description }}</p>
+                  <p><strong>Lectures:</strong> {{ course.num_lectures }}</p>
+                  <p><strong>Availability:</strong> {{ course.availability }}</p>
+                  <p><strong>Platform:</strong> {{ course.meeting_platform.title() }}</p>
+                {% else %}
+                  <p class="text-muted">No description provided yet.</p>
+                {% endif %}
+              </div>
+              <div class="tab-pane fade" id="content" role="tabpanel" aria-labelledby="content-tab">
+                {% if course.content %}
+                  <p>{{ course.content }}</p>
+                {% else %}
+                  <p class="text-muted">No content available.</p>
+                {% endif %}
+              </div>
+            </div>
+      
+            <!-- <button type="submit" class="btn btn-success w-100 mt-3">Purchase Course</button> -->
+            <a href="{{ url_for('register_course', course_id=course.id) }}" class="btn btn-success w-100 mt-3" onclick="return confirm('Do you want to register for this course?');">Register Course</a>
+          </div>
+        </div>
+      </div>
+      
+</div>
+
+<script>
+    // Dark mode toggle
+    document.getElementById('darkModeToggle').addEventListener('click', function() {
+      document.body.classList.toggle('dark-mode');
+      const isDarkMode = document.body.classList.contains('dark-mode');
+      this.textContent = isDarkMode ? 'Turn off Dark Mode' : 'Turn on Dark Mode';
+    });
+  </script>
+</body>
+</html>
